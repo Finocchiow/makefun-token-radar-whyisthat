@@ -77,6 +77,7 @@ interface ScoredToken {
   components: ComponentScores;
   reasons: string[];
   vetoes: string[];
+  vetoUnknown: boolean;
   missingFields: string[];
   liquidityUsd: number | null;
   marketCapUsd: number | null;
@@ -192,6 +193,23 @@ function scoreToken(token: Token): ScoredToken {
   if (token.honeypotSuspected === true) vetoes.push("HONEYPOT_SUSPECTED");
   if (num(token.deployerPriorRugs, 0) > 0) vetoes.push("DEPLOYER_PRIOR_RUG");
 
+  // --- A veto field that is missing is UNKNOWN, never "safe". The LP status
+  // is known only when locked, burned, or confirmed neither; every other
+  // veto field is known only when present. A token whose veto status cannot
+  // be established is capped at CAUTION with confidence at most 69 and stays
+  // out of the filtered view until the field is filled in.
+  const lpStatusKnown =
+    token.lpLocked === true || token.lpBurned === true ||
+    (token.lpLocked === false && token.lpBurned === false);
+  const vetoUnknown =
+    token.mintAuthorityActive === null || token.mintAuthorityActive === undefined ||
+    token.freezeAuthorityActive === null || token.freezeAuthorityActive === undefined ||
+    !lpStatusKnown ||
+    token.top10HolderPct === null || token.top10HolderPct === undefined ||
+    token.taxMutable === null || token.taxMutable === undefined ||
+    token.honeypotSuspected === null || token.honeypotSuspected === undefined ||
+    token.deployerPriorRugs === null || token.deployerPriorRugs === undefined;
+
   // --- Component 1: liquidity & liquidity/market-cap ratio (weight 25).
   const liq = num(token.liquidityUsd, 0);
   const mcap = num(token.marketCapUsd, 0);
@@ -265,10 +283,12 @@ function scoreToken(token: Token): ScoredToken {
   if (num(token.holderCount, 0) > 0 && num(token.holderCount, 0) < 50) confidence -= 10;
   if (num(token.volume24hUsd, 0) > 0 && num(token.volume24hUsd, 0) < 2000) confidence -= 10;
   confidence = clamp(confidence, 0, 100);
+  if (vetoUnknown) confidence = Math.min(confidence, 69);
 
   // --- Reason codes: every score can be audited.
   const reasons: string[] = [...vetoes];
   if (missing.length > 0) reasons.push("DATA_TIDAK_LENGKAP");
+  if (vetoUnknown) reasons.push("VETO_UNKNOWN");
   if (components.liquidity < 30) reasons.push("LIKUIDITAS_TIPIS");
   if (components.holders < 40) reasons.push("HOLDER_TERKONSENTRASI");
   if (components.security < 50) reasons.push("RISIKO_KONTRAK");
@@ -282,7 +302,7 @@ function scoreToken(token: Token): ScoredToken {
   let tier = "AVOID";
   if (vetoes.length > 0) {
     tier = "AVOID";
-  } else if (quality >= 70 && confidence >= 70) {
+  } else if (quality >= 70 && confidence >= 70 && !vetoUnknown) {
     tier = "WATCH";
   } else if (quality >= 45) {
     tier = "CAUTION";
@@ -311,6 +331,7 @@ function scoreToken(token: Token): ScoredToken {
     },
     reasons,
     vetoes,
+    vetoUnknown,
     missingFields: missing,
     liquidityUsd: token.liquidityUsd,
     marketCapUsd: token.marketCapUsd,
@@ -537,14 +558,15 @@ function renderDetail(token: ScoredToken, series: SeriesPoint[], snapshotDate: s
     "<div class=\"card\" style=\"margin-top:24px\"><h2>Red flags &amp; missing data</h2>" +
     "<ul class=\"flags\">" + flags + "</ul>" +
     "<p>Missing fields: " + esc(missing) + "</p>" +
-    "<p>Vetoes: " + (token.vetoes.length === 0 ? "none" : token.vetoes.map(esc).join(", ")) + "</p></div>" +
+    "<p>Vetoes: " + (token.vetoes.length === 0 ? "none" : token.vetoes.map(esc).join(", ")) + "</p>" +
+    "<p>Veto status: " + (token.vetoUnknown ? "UNKNOWN — a veto field is missing, tier capped at CAUTION and confidence at 69" : "known") + "</p></div>" +
     "</main><footer>Token Launch Radar — offline example snapshot " + esc(snapshotDate) +
     ". Not live data, not investment advice.</footer></body></html>"
   );
 }
 
 function renderFiltered(ranked: ScoredToken[], snapshotDate: string): string {
-  const passed = ranked.filter((t) => t.vetoes.length === 0 && t.confidence >= 70);
+  const passed = ranked.filter((t) => t.vetoes.length === 0 && !t.vetoUnknown && t.confidence >= 70);
   const body =
     passed.length === 0
       ? "<p>No token passes the hard gate with high confidence in this snapshot.</p>"
@@ -606,6 +628,7 @@ function main(): void {
         components: { liquidity: 0, holders: 0, security: 0, distribution: 0, momentum: 0, deployer: 0 },
         reasons: ["DATA_TIDAK_LENGKAP", "SCORING_ERROR"],
         vetoes: [],
+        vetoUnknown: true,
         missingFields: CHECKED_FIELDS.slice(),
         liquidityUsd: null,
         marketCapUsd: null,
@@ -676,7 +699,7 @@ function main(): void {
     snapshotDate,
     tokenCount: ranked.length,
     tiers: tierCounts,
-    filteredCount: ranked.filter((t) => t.vetoes.length === 0 && t.confidence >= 70).length,
+    filteredCount: ranked.filter((t) => t.vetoes.length === 0 && !t.vetoUnknown && t.confidence >= 70).length,
     model: {
       predictedSafeTier: "WATCH",
       actualSafeLabel: "legit",
