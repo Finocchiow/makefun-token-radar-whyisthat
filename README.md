@@ -18,7 +18,9 @@ Token Launch Radar — hard-gate veto first, then an auditable 0–100 quality s
 - `HONEYPOT_SUSPECTED` — honeypot indicators
 - `DEPLOYER_PRIOR_RUG` — deployer wallet has rugged before
 
-**Then a weighted quality score (0–100):** liquidity & liquidity/market-cap ratio 25, holder concentration 20, contract security 20, initial distribution 15, healthy momentum 10, deployer history 10. Liquidity, volume and holder counts use a log scale. Tiers: WATCH (quality ≥ 70 and confidence ≥ 70), CAUTION (quality ≥ 45), otherwise AVOID. Every token carries reason codes (`LIKUIDITAS_TIPIS`, `HOLDER_TERKONSENTRASI`, `RISIKO_KONTRAK`, `DISTRIBUSI_AWAL_BURUK`, `POMPA_HARGA_EKSTREM`, `TOKEN_MATI`, `TEKANAN_JUAL`, `DATA_TIDAK_LENGKAP`, `LOW_QUALITY`).
+**A missing veto field is UNKNOWN, never "safe".** When a veto field (mint/freeze authority, LP lock/burn status, top-10 concentration, tax mutability, honeypot suspicion, deployer rug history) is missing, the token is capped at tier CAUTION with confidence at most 69 and stays out of the filtered view until the field is filled in — reason code `VETO_UNKNOWN`. A token must prove it is safe; it is never assumed safe.
+
+**Then a weighted quality score (0–100):** liquidity & liquidity/market-cap ratio 25, holder concentration 20, contract security 20, initial distribution 15, healthy momentum 10, deployer history 10. Liquidity, volume and holder counts use a log scale. Tiers: WATCH (quality ≥ 70 and confidence ≥ 70, veto status known), CAUTION (quality ≥ 45), otherwise AVOID. Every token carries reason codes (`LIKUIDITAS_TIPIS`, `HOLDER_TERKONSENTRASI`, `RISIKO_KONTRAK`, `DISTRIBUSI_AWAL_BURUK`, `POMPA_HARGA_EKSTREM`, `TOKEN_MATI`, `TEKANAN_JUAL`, `DATA_TIDAK_LENGKAP`, `VETO_UNKNOWN`, `LOW_QUALITY`).
 
 ## Measured on the bundled snapshot
 
@@ -27,13 +29,13 @@ Token Launch Radar — hard-gate veto first, then an auditable 0–100 quality s
 | Metric | Value |
 | --- | --- |
 | Tokens scored | 48 |
-| WATCH / CAUTION / AVOID | 13 / 20 / 15 |
-| Filtered view (no veto + confidence ≥ 70) | 31 of 48 |
-| Precision (predicted WATCH vs label legit) | 0.923 (12 TP, 1 FP) |
+| WATCH / CAUTION / AVOID | 12 / 21 / 15 |
+| Filtered view (no veto + veto known + confidence ≥ 70) | 30 of 48 |
+| Precision (predicted WATCH vs label legit) | 1.000 (12 TP, 0 FP) |
 | Recall | 0.750 (12 TP, 4 FN) |
 | Top token | Quanta (QNT), quality 89.34 |
 
-Known limitation, stated plainly: the single false positive is Mystery D (MYSD044) — an incomplete-data token with only one missing field (LP lock status unknown) that still reaches WATCH at quality 72.28, confidence 92.00. Missing data costs confidence, but one missing field is not enough to sink an otherwise clean token; the `DATA_TIDAK_LENGKAP` reason code stays visible on its row. The four false negatives are the concentrated-but-legit tokens (Coral, Pearl, Jade, Onyx), which land in CAUTION on holder concentration.
+Precision and recall here are an **in-sample sanity check on the 48 labelled example launches**, not a claim that the model generalises — the labels and the data are examples written for scoring and testing. The four false negatives are the concentrated-but-legit tokens (Coral, Pearl, Jade, Onyx), which land in CAUTION on holder concentration: a deliberate anti-rug choice (a false alarm is cheaper than a missed rug), not a weakness to tune away — the weights and thresholds were not re-tuned to chase them. The earlier false positive (Mystery D, an incomplete-data token reaching WATCH) is fixed by the UNKNOWN rule above: with its LP lock status missing it now scores CAUTION at confidence 69, and precision on the snapshot is 1.000.
 
 ## Run it
 
@@ -46,12 +48,12 @@ This reads `data/tokens.json` and writes deterministic output to `out/`:
 - `out/rankings.json` — every token with tier, quality, confidence, component scores and reason codes
 - `out/board.html` — ranked board with red-flag badges visible without clicking, plus tier / chain / min-liquidity filters
 - `out/detail.html` — detail page for the top-ranked token: score waterfall per component, holder distribution, price/liquidity sparkline, red-flag list
-- `out/filtered.html` — third view: only tokens that pass the hard gate with confidence ≥ 70 (same seed data as the board)
+- `out/filtered.html` — third view: only tokens that pass the hard gate with veto status known and confidence ≥ 70 (same seed data as the board)
 - `out/action-log.json` — tier counts, precision/recall, scoring errors
 
 ## Determinism
 
-No network access, no clock, no `Math.random`. Every pseudo-random value comes from a PRNG seeded from the token id alone, ranking ties break on the token id, and numbers are formatted with `toFixed`. Two consecutive runs produce byte-identical output (verified with `diff -r`), a run with an empty environment produces identical output, and a corrupted fixture (one token with all fields null) scores that token alone as AVOID with reason `DATA_TIDAK_LENGKAP` while every other row stays byte-identical — the run exits 0 and keeps scoring the rest.
+No network access, no clock, no `Math.random`. Every pseudo-random value comes from a PRNG seeded from the token id alone, ranking ties break on the token id, and numbers are formatted with `toFixed`. Two consecutive runs produce byte-identical output (verified with `diff -r`), a run with an empty environment produces identical output, and a corrupted fixture (one token with all fields null) scores that token alone as AVOID with reasons `DATA_TIDAK_LENGKAP` and `VETO_UNKNOWN` while every other row stays byte-identical — the run exits 0 and keeps scoring the rest. Boundary behaviour is verified too: top-10 concentration of exactly 50% does not veto (the gate is `> 50%`), 50.01% does; identical scores order by token id.
 
 ## Screenshots
 
